@@ -1,12 +1,13 @@
 /** Contexte partagé entre les écrans et navigation de l'un à l'autre. */
 import type { LatLon } from '../core/geo';
+import type { RoutePrefs } from '../core/prefs';
 import type { Profile, Route } from '../core/route';
 import { MapView } from '../map/map';
 import { OrsProvider } from '../routing/ors';
 import type { RoutingProvider } from '../routing/types';
 import type { Outing } from '../storage/library';
 import { getSettings, updateSettings } from '../storage/settings';
-import { $, trackSheetHeight } from './dom';
+import { $, clearActions, trackSheetHeight } from './dom';
 import type { Position } from './device';
 
 export interface Start extends LatLon {
@@ -28,7 +29,7 @@ export interface Ctx {
   routes: Route[];
   selected: number;
   nextSeed: number;
-  request: { profile: Profile; length: number } | null;
+  request: { profile: Profile; length: number; prefs: RoutePrefs } | null;
   go(screen: Screen): void;
   provider(): RoutingProvider;
 }
@@ -55,6 +56,7 @@ export function createApp(screens: Record<Screen['name'], Mount>): Ctx {
         unmount = undefined;
         u();
       }
+      clearActions();
       for (const id of ['top', 'fab', 'sheet', 'page']) $(id).innerHTML = '';
       $('sheet').className = '';
       view.clearOverlay();

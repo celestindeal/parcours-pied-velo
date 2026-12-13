@@ -21,9 +21,16 @@ export function qs<T extends HTMLElement = HTMLElement>(root: ParentNode, sel: s
   return e;
 }
 
-/** Associe des gestionnaires de clic aux éléments portant `data-action`. */
+/** Gestionnaires posés par l'écran courant, retirés au changement d'écran. */
+const screenListeners: Array<() => void> = [];
+
+/**
+ * Associe des gestionnaires de clic aux éléments portant `data-action`.
+ * Les conteneurs (#sheet, #fab…) sont réutilisés d'un écran à l'autre : les
+ * gestionnaires sont donc retirés par `clearActions()` à chaque changement d'écran.
+ */
 export function onActions(root: HTMLElement, handlers: Record<string, (el: HTMLElement, ev: Event) => void>): void {
-  root.addEventListener('click', (ev) => {
+  const listener = (ev: Event) => {
     const t = (ev.target as HTMLElement).closest<HTMLElement>('[data-action]');
     if (!t || !root.contains(t)) return;
     const h = handlers[t.dataset.action!];
@@ -31,7 +38,14 @@ export function onActions(root: HTMLElement, handlers: Record<string, (el: HTMLE
       ev.preventDefault();
       h(t, ev);
     }
-  });
+  };
+  root.addEventListener('click', listener);
+  screenListeners.push(() => root.removeEventListener('click', listener));
+}
+
+/** Retire les gestionnaires de clic de l'écran précédent. */
+export function clearActions(): void {
+  for (const off of screenListeners.splice(0)) off();
 }
 
 export function toast(message: string, kind: 'info' | 'error' = 'info', ms = 3500): void {

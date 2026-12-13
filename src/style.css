@@ -320,6 +320,7 @@ details.subtype summary {
   min-height: 40px;
   display: flex;
   align-items: center;
+  gap: 0.3em;
   color: var(--muted);
   font-size: 0.95rem;
   cursor: pointer;
@@ -668,4 +669,39 @@ details.subtype summary {
 }
 .leaflet-container {
   font: inherit;
+}
+
+/* Préférences de parcours */
+.pref-row {
+  display: flex;
+  flex-direction: column;
+}
+.pref-title {
+  font-size: 0.8rem;
+  color: var(--muted);
+  margin-top: 2px;
+}
+.pref-row .chips {
+  margin: 2px 0 4px;
+  gap: 6px;
+  flex-wrap: nowrap;
+}
+.pref-row .chips button {
+  flex: 1 1 auto;
+  padding-left: 8px;
+  padding-right: 8px;
+}
+.pref-on {
+  color: var(--accent);
+}
+.pref-hint {
+  margin: 2px 0 6px;
+}
+.match {
+  margin-top: 4px;
+  font-size: 0.9rem;
+  color: var(--accent);
+}
+.match .small {
+  color: var(--muted);
 }

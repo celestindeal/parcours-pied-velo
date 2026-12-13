@@ -1,5 +1,6 @@
 /** Génération de plusieurs boucles différentes, avec cache et dédoublonnage. */
 import type { LatLon } from '../core/geo';
+import type { ServerOptions } from '../core/prefs';
 import type { Profile, Route } from '../core/route';
 import { areSimilar } from '../core/similarity';
 import { idbAll, idbDelete, idbGet, idbSet } from '../storage/idb';
@@ -16,6 +17,7 @@ export function cacheKey(req: LoopRequest): string {
     Math.round(req.length),
     req.points,
     req.seed,
+    JSON.stringify(req.options ?? {}),
   ].join('|');
 }
 
@@ -50,7 +52,14 @@ async function pruneCache(): Promise<void> {
 }
 
 export interface GenerateOptions {
+  /** Nombre de boucles renvoyées. */
   count?: number;
+  /** Nombre de boucles calculées (≥ count) avant tri : plus de choix quand des préférences sont actives. */
+  candidates?: number;
+  /** Options de préférence transmises au moteur. */
+  options?: ServerOptions;
+  /** Tri des candidats, du meilleur au moins bon. */
+  rank?: (routes: Route[]) => Route[];
   /** Premier seed ; les suivants sont dérivés. */
   seed?: number;
   /** Tentatives supplémentaires maximum si des boucles sont en double ou échouent. */
@@ -65,9 +74,10 @@ export function pointsFor(i: number): number {
 }
 
 /**
- * Lance `count` requêtes en parallèle (seeds différents), écarte les boucles
- * trop similaires (> 80 % de points communs) et relance au plus
- * `extraAttempts` fois pour compléter.
+ * Lance `candidates` requêtes en parallèle (seeds différents), écarte les
+ * boucles trop similaires (> 80 % de points communs), relance au plus
+ * `extraAttempts` fois pour en avoir au moins `count`, puis trie avec `rank`
+ * et garde les `count` meilleures.
  */
 export async function generateLoops(
   provider: RoutingProvider,
@@ -77,34 +87,45 @@ export async function generateLoops(
   opts: GenerateOptions = {},
 ): Promise<{ routes: Route[]; nextSeed: number }> {
   const count = opts.count ?? 3;
+  const pool = Math.max(count, opts.candidates ?? count);
   const extra = opts.extraAttempts ?? 2;
   let seed = opts.seed ?? Math.floor(Math.random() * 1000);
-  const mk = (i: number): LoopRequest => ({ start, profile, length, points: pointsFor(i), seed: seed + i });
+  const mk = (i: number, s: number): LoopRequest => ({ start, profile, length, points: pointsFor(i), seed: s, options: opts.options });
 
-  const results = await Promise.allSettled(Array.from({ length: count }, (_, i) => cachedLoop(provider, mk(i), opts.signal)));
-  let attempt = count;
-  seed += count;
   const routes: Route[] = [];
   let lastError: unknown = null;
   const accept = (r: Route) => {
     if (!routes.some((x) => areSimilar(x.coords, r.coords))) routes.push(r);
   };
-  for (const r of results) {
-    if (r.status === 'fulfilled') accept(r.value);
-    else lastError = r.reason;
+  const collect = (results: PromiseSettledResult<Route>[]) => {
+    for (const r of results) {
+      if (r.status === 'fulfilled') accept(r.value);
+      else lastError = r.reason;
+    }
+  };
+  const fatal = (e: unknown) => e instanceof RoutingError && ['invalid-key', 'no-key', 'quota', 'network', 'too-far'].includes(e.kind);
+
+  // Avec des options de préférence, une première requête seule permet au
+  // fournisseur de découvrir ce que le serveur accepte avant d'envoyer les autres.
+  let first = 0;
+  if (opts.options && (opts.options.weightings || opts.options.avoidFeatures)) {
+    collect(await Promise.allSettled([cachedLoop(provider, mk(0, seed), opts.signal)]));
+    first = 1;
+    if (routes.length === 0 && fatal(lastError)) throw lastError;
   }
+  collect(await Promise.allSettled(Array.from({ length: pool - first }, (_, k) => cachedLoop(provider, mk(first + k, seed + first + k), opts.signal))));
+  let attempt = pool;
+  seed += pool;
   opts.onProgress?.(routes.length, count);
 
   // Erreurs bloquantes : inutile de réessayer.
-  if (lastError instanceof RoutingError && ['invalid-key', 'no-key', 'quota', 'network', 'too-far'].includes(lastError.kind) && routes.length === 0) {
-    throw lastError;
-  }
+  if (routes.length === 0 && fatal(lastError)) throw lastError;
 
   let tries = 0;
   while (routes.length < count && tries < extra) {
     tries++;
     try {
-      const req: LoopRequest = { start, profile, length, points: pointsFor(attempt), seed };
+      const req = mk(attempt, seed);
       attempt++;
       seed++;
       accept(await cachedLoop(provider, req, opts.signal));
@@ -118,5 +139,6 @@ export async function generateLoops(
   if (routes.length === 0) {
     throw lastError ?? new RoutingError('no-route', 'Aucun parcours trouvé.');
   }
-  return { routes, nextSeed: seed };
+  const ranked = opts.rank ? opts.rank(routes) : routes;
+  return { routes: ranked.slice(0, count), nextSeed: seed };
 }

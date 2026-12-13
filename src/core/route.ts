@@ -44,6 +44,10 @@ export interface Route {
     waytype?: ExtraSummary[];
     surface?: ExtraSummary[];
     steepness?: ExtraSummary[];
+    /** Verdure 0–10 (marche uniquement). */
+    green?: ExtraSummary[];
+    /** Bruit 0–10 (marche uniquement). */
+    noise?: ExtraSummary[];
   };
   profile: Profile;
   /** Distance demandée (m), si boucle. */

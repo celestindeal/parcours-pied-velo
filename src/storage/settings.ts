@@ -2,6 +2,7 @@
 import type { Units } from '../core/format';
 import { DEFAULT_SPEEDS, type Speeds } from '../core/time';
 import type { Activity, Profile } from '../core/route';
+import { DEFAULT_PREFS, normalizePrefs, type RoutePrefs } from '../core/prefs';
 import { ORS_DEFAULT_BASE } from '../routing/ors';
 
 export type BaseLayer = 'osm' | 'cyclosm' | 'topo';
@@ -18,6 +19,8 @@ export interface Settings {
   lastActivity: Activity;
   lastProfile: Record<Activity, Profile>;
   lastDistance: Record<Activity, number>;
+  /** Préférences de parcours (voies, sol, dénivelé…), par activité. */
+  prefs: Record<Activity, RoutePrefs>;
 }
 
 const KEY = 'boucles.settings.v1';
@@ -33,6 +36,7 @@ export const DEFAULT_SETTINGS: Settings = {
   lastActivity: 'walk',
   lastProfile: { walk: 'foot-walking', bike: 'cycling-regular' },
   lastDistance: { walk: 5, bike: 25 },
+  prefs: { walk: { ...DEFAULT_PREFS }, bike: { ...DEFAULT_PREFS } },
 };
 
 let current: Settings | null = null;
@@ -52,6 +56,7 @@ export function getSettings(): Settings {
     speeds: { ...DEFAULT_SETTINGS.speeds, ...(stored.speeds ?? {}) },
     lastProfile: { ...DEFAULT_SETTINGS.lastProfile, ...(stored.lastProfile ?? {}) },
     lastDistance: { ...DEFAULT_SETTINGS.lastDistance, ...(stored.lastDistance ?? {}) },
+    prefs: { walk: normalizePrefs(stored.prefs?.walk), bike: normalizePrefs(stored.prefs?.bike) },
   };
   // migration : l'ancienne adresse ORS est fermée depuis novembre 2026
   if (!current.orsBase || current.orsBase.includes('api.openrouteservice.org')) current.orsBase = ORS_DEFAULT_BASE;

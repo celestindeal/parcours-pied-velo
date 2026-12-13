@@ -42,6 +42,45 @@ interface OrsFeature {
 /** Clé JSON de l'option boucle : la doc récente mentionne « round-trip », l'API historique « round_trip ». */
 let roundTripKey: 'round_trip' | 'round-trip' = 'round_trip';
 
+/**
+ * Niveau de repli des options de préférence, si le serveur les refuse :
+ * 0 = tout (pondérations `{ factor }`), 1 = pondérations en entiers 0/1
+ * (forme indiquée dans le tableau de la doc), 2 = sans pondérations,
+ * 3 = sans aucune option ni informations verdure/bruit.
+ */
+let prefLevel = 0;
+
+/** Vrai si le serveur a refusé les pondérations (verdure, calme, pente) : le tri ne se fait plus que dans l'app. */
+export function orsWeightingsIgnored(): boolean {
+  return prefLevel >= 2;
+}
+
+/** Corps de la requête « boucle » pour un niveau de repli donné. */
+export function buildLoopBody(req: LoopRequest, key: string, level = 0): Record<string, unknown> {
+  const options: Record<string, unknown> = {
+    [key]: { length: Math.round(req.length), points: req.points, seed: req.seed },
+  };
+  const o = req.options ?? {};
+  if (o.weightings && level < 2) {
+    const w: Record<string, unknown> = {};
+    const factor = (v: number) => (level === 0 ? { factor: v } : v > 0 ? 1 : 0);
+    if (o.weightings.green !== undefined) w.green = factor(o.weightings.green);
+    if (o.weightings.quiet !== undefined) w.quiet = factor(o.weightings.quiet);
+    if (o.weightings.steepness_difficulty !== undefined) w.steepness_difficulty = o.weightings.steepness_difficulty;
+    options.profile_params = { weightings: w };
+  }
+  if (o.avoidFeatures?.length && level < 3) options.avoid_features = o.avoidFeatures;
+  const extra = [...COMMON.extra_info];
+  // verdure et bruit : disponibles seulement pour les profils à pied
+  if (req.profile.startsWith('foot') && level < 3) extra.push('green', 'noise');
+  return {
+    coordinates: [[req.start.lon, req.start.lat]],
+    options,
+    ...COMMON,
+    extra_info: extra,
+  };
+}
+
 export class OrsProvider implements RoutingProvider {
   readonly name = 'OpenRouteService';
   readonly maxLoopLength = ORS_MAX_LOOP;
@@ -55,21 +94,33 @@ export class OrsProvider implements RoutingProvider {
     if (req.length > this.maxLoopLength) {
       throw new RoutingError('too-far', `La boucle est limitée à ${this.maxLoopLength / 1000} km par OpenRouteService.`);
     }
-    const body = (key: string) => ({
-      coordinates: [[req.start.lon, req.start.lat]],
-      options: { [key]: { length: Math.round(req.length), points: req.points, seed: req.seed } },
-      ...COMMON,
-    });
     let json: unknown;
-    try {
-      json = await this.post(req.profile, body(roundTripKey), signal);
-    } catch (e) {
-      // Si l'API refuse le nom du paramètre, on tente l'autre orthographe.
-      if (e instanceof RoutingError && e.kind === 'bad-request' && /round/i.test(e.detail ?? '')) {
-        roundTripKey = roundTripKey === 'round_trip' ? 'round-trip' : 'round_trip';
-        json = await this.post(req.profile, body(roundTripKey), signal);
-      } else throw e;
+    let lastErr: unknown = null;
+    let prevBody = '';
+    for (let level = prefLevel; level <= 3; level++) {
+      const make = () => buildLoopBody(req, roundTripKey, level);
+      if (JSON.stringify(make()) === prevBody) continue;
+      prevBody = JSON.stringify(make());
+      try {
+        try {
+          json = await this.post(req.profile, make(), signal);
+        } catch (e) {
+          // Si l'API refuse le nom du paramètre de boucle, on tente l'autre orthographe.
+          if (e instanceof RoutingError && e.kind === 'bad-request' && /round/i.test(e.detail ?? '')) {
+            roundTripKey = roundTripKey === 'round_trip' ? 'round-trip' : 'round_trip';
+            json = await this.post(req.profile, make(), signal);
+          } else throw e;
+        }
+        if (level > prefLevel) prefLevel = level; // les niveaux précédents ont été refusés
+        lastErr = null;
+        break;
+      } catch (e) {
+        lastErr = e;
+        // Requête refusée : on retire progressivement les options de préférence.
+        if (!(e instanceof RoutingError && e.kind === 'bad-request')) throw e;
+      }
     }
+    if (lastErr) throw lastErr;
     const route = parseOrsGeojson(json, req.profile);
     route.targetDistance = req.length;
     route.seed = req.seed;
@@ -203,6 +254,8 @@ export function parseOrsGeojson(json: unknown, profile: Profile): Route {
       waytype: (ex.waytypes ?? ex.waytype)?.summary,
       surface: ex.surface?.summary,
       steepness: ex.steepness?.summary,
+      green: ex.green?.summary,
+      noise: ex.noise?.summary,
     },
     profile,
   };

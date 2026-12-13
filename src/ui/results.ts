@@ -6,13 +6,15 @@ import { toGpx } from '../core/gpx';
 import { activityOf, profileLabel, type Route } from '../core/route';
 import { estimateDuration } from '../core/time';
 import { CASING, ROUTE_COLORS, routeStyle } from '../map/map';
-import { generateLoops } from '../routing/loops';
+import { hasRankingPrefs, prefsSummary, scoreRoute } from '../core/prefs';
+import { orsWeightingsIgnored } from '../routing/ors';
 import { userMessage } from '../routing/errors';
 import { newId, saveFavorite } from '../storage/library';
 import { getSettings } from '../storage/settings';
 import type { Ctx } from './app';
 import { speak } from './device';
 import { $, esc, fileSafe, onActions, qs, shareOrDownload, toast } from './dom';
+import { generateForPrefs } from './generate';
 import { elevationSvg } from './profile';
 
 export function routeName(r: Route): string {
@@ -38,6 +40,11 @@ export function mountResults(ctx: Ctx): () => void {
     const off = target ? Math.abs(r.distance - target) / target : 0;
     const ways = sharesText(groupShares(r.extras.waytype, waytypeFamily));
     const surf = sharesText(groupShares(r.extras.surface, surfaceFamily), 2);
+    const prefs = ctx.request?.prefs;
+    const score = prefs && hasRankingPrefs(prefs) ? scoreRoute(r, prefs, target || undefined) : null;
+    const match = score
+      ? `<div class="match" title="Correspondance avec tes préférences"><b>Filtres : ${Math.round(score.total * 100)} %</b> <span class="small">${esc(score.parts.map((p) => p.text).join(' · '))}</span></div>`
+      : '';
     return `<div class="card ${i === ctx.selected ? 'on' : ''}" style="--c:${color}" data-action="select" data-i="${i}">
       <div class="card-head"><span class="dot"></span>Parcours ${i + 1}
         ${off > 0.2 ? '<span class="badge">distance approximative</span>' : ''}</div>
@@ -49,17 +56,25 @@ export function mountResults(ctx: Ctx): () => void {
         ${ways ? `<div style="grid-column:1/-1">🛤 ${esc(ways)}</div>` : ''}
         ${surf ? `<div style="grid-column:1/-1" class="muted small">Revêtement : ${esc(surf)}</div>` : ''}
       </div>
+      ${match}
       ${elevationSvg(r.coords)}
     </div>`;
   }
 
   function render(): void {
     const profile = ctx.request?.profile ?? ctx.routes[0]?.profile;
+    const prefs = ctx.request?.prefs;
+    const prefLine = prefs && prefsSummary(prefs) !== 'aucune' ? ` · ${esc(prefsSummary(prefs))}` : '';
+    const ignored =
+      prefs && orsWeightingsIgnored() && hasRankingPrefs(prefs)
+        ? '<p class="muted small" style="margin:0 0 6px">Le serveur n’a pas accepté certaines préférences : les boucles sont seulement triées par l’app.</p>'
+        : '';
     sheet.innerHTML = `
       <div class="row" style="margin-bottom:6px">
         <button class="ghost" data-action="back" aria-label="Modifier la demande">← Modifier</button>
-        <div class="grow muted small" style="text-align:right">${profile ? esc(profileLabel(profile)) : ''} · ${ctx.routes.length} proposition${ctx.routes.length > 1 ? 's' : ''}</div>
+        <div class="grow muted small" style="text-align:right">${profile ? esc(profileLabel(profile)) : ''}${prefLine} · ${ctx.routes.length} proposition${ctx.routes.length > 1 ? 's' : ''}</div>
       </div>
+      ${ignored}
       <div class="cards" id="cards">${ctx.routes.map(cardHtml).join('')}</div>
       <div class="actions">
         <button class="primary" data-action="start">▶ Démarrer</button>
@@ -153,10 +168,8 @@ export function mountResults(ctx: Ctx): () => void {
     btn.disabled = true;
     btn.innerHTML = '<span class="spinner"></span>';
     try {
-      const { routes, nextSeed } = await generateLoops(ctx.provider(), ctx.start, ctx.request.profile, ctx.request.length, {
-        seed: ctx.nextSeed,
-        signal: abort.signal,
-      });
+      const { profile, length, prefs } = ctx.request;
+      const { routes, nextSeed } = await generateForPrefs(ctx, ctx.start, profile, length, prefs, abort.signal);
       ctx.routes = routes;
       ctx.nextSeed = nextSeed;
       ctx.selected = 0;

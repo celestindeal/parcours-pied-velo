@@ -3,6 +3,7 @@
  * cette interface : on pourra brancher GraphHopper, BRouter… sans la modifier.
  */
 import type { LatLon } from '../core/geo';
+import type { ServerOptions } from '../core/prefs';
 import type { Profile, Route } from '../core/route';
 
 export interface LoopRequest {
@@ -13,6 +14,8 @@ export interface LoopRequest {
   /** Nombre de points intermédiaires (forme de la boucle). */
   points: number;
   seed: number;
+  /** Préférences transmises au moteur (pondérations, éléments à éviter). */
+  options?: ServerOptions;
 }
 
 export interface RoutingProvider {

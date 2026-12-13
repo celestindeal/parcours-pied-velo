@@ -1,14 +1,23 @@
 /** Écran 1 : planification (départ, activité, distance). */
 import type L from 'leaflet';
+import {
+  CLIMB_LABELS,
+  DEFAULT_PREFS,
+  hasRankingPrefs,
+  prefsSummary,
+  SURFACE_LABELS,
+  WAY_LABELS,
+  type RoutePrefs,
+} from '../core/prefs';
 import { PROFILES, profileLabel, type Activity, type Profile } from '../core/route';
 import { fromLL } from '../map/map';
 import { debounce, searchPlaces, type Place } from '../geocoding/geocoder';
-import { generateLoops } from '../routing/loops';
 import { RoutingError, userMessage } from '../routing/errors';
 import { getSettings, updateSettings } from '../storage/settings';
 import type { Ctx } from './app';
 import { getPosition, locationPermission, LocationError } from './device';
 import { $, dialog, esc, onActions, qs, toast } from './dom';
+import { CANDIDATES_WITH_PREFS, generateForPrefs } from './generate';
 
 const RANGES: Record<Activity, { min: number; max: number; step: number }> = {
   walk: { min: 1, max: 30, step: 0.5 },
@@ -23,6 +32,7 @@ export function mountPlanner(ctx: Ctx): () => void {
   let activity: Activity = s.lastActivity;
   let profile: Profile = s.lastProfile[activity];
   let distance = s.lastDistance[activity];
+  let prefs: RoutePrefs = { ...s.prefs[activity] };
   let busy = false;
   const abort = new AbortController();
 
@@ -45,6 +55,7 @@ export function mountPlanner(ctx: Ctx): () => void {
       <button data-action="activity" data-v="bike">🚴 Vélo</button>
     </div>
     <details class="subtype" id="subtype"><summary id="subtype-sum"></summary><div class="chips" id="chips"></div></details>
+    <details class="subtype" id="prefs-box"><summary id="prefs-sum"></summary><div id="prefs"></div></details>
     <div class="distance">
       <input type="range" id="dist-range" aria-label="Distance">
       <input type="number" id="dist-num" inputmode="decimal" aria-label="Distance en km">
@@ -80,6 +91,46 @@ export function mountPlanner(ctx: Ctx): () => void {
     range.step = num.step = String(r.step);
     distance = Math.min(r.max, Math.max(r.min, distance));
     range.value = num.value = String(distance);
+    renderPrefs();
+  }
+
+  function chipGroup<K extends 'ways' | 'surface' | 'climb'>(title: string, key: K, labels: Record<RoutePrefs[K], string>): string {
+    const buttons = (Object.keys(labels) as RoutePrefs[K][])
+      .map((v) => `<button data-action="pref" data-k="${key}" data-v="${v}" class="${prefs[key] === v ? 'on' : ''}">${esc(labels[v])}</button>`)
+      .join('');
+    return `<div class="pref-row"><span class="pref-title">${title}</span><div class="chips">${buttons}</div></div>`;
+  }
+
+  function renderPrefs(): void {
+    const summary = prefsSummary(prefs);
+    qs(sheet, '#prefs-sum').innerHTML = `Préférences : <b class="${summary === 'aucune' ? '' : 'pref-on'}">${esc(summary)}</b>&nbsp;▾`;
+    const toggle = (k: 'green' | 'quiet' | 'avoidSteps', label: string) =>
+      `<button data-action="toggle" data-k="${k}" class="${prefs[k] ? 'on' : ''}" aria-pressed="${prefs[k]}">${label}</button>`;
+    const hints: string[] = [];
+    if (activity === 'bike' && prefs.surface === 'natural' && profile !== 'cycling-mountain') {
+      hints.push('Astuce : le type « VTT » emprunte beaucoup plus de chemins de terre.');
+    }
+    if (activity === 'bike' && prefs.green) hints.push('À vélo, la nature est estimée d’après les chemins et le sol (pas de donnée « verdure »).');
+    if (hasRankingPrefs(prefs)) {
+      hints.push(`L’app calcule ${CANDIDATES_WITH_PREFS} boucles et garde les 3 qui correspondent le mieux (le calcul est un peu plus long).`);
+    }
+    qs(sheet, '#prefs').innerHTML = `
+      ${chipGroup('Voies', 'ways', WAY_LABELS)}
+      ${chipGroup('Sol', 'surface', SURFACE_LABELS)}
+      ${chipGroup('Dénivelé', 'climb', CLIMB_LABELS)}
+      <div class="chips">
+        ${toggle('green', '🌳 Nature / forêt')}
+        ${toggle('quiet', '🤫 Calme')}
+        ${toggle('avoidSteps', 'Sans escaliers')}
+        ${summary !== 'aucune' ? '<button class="ghost" data-action="pref-reset">Tout effacer</button>' : ''}
+      </div>
+      ${hints.map((h) => `<p class="muted small pref-hint">${esc(h)}</p>`).join('')}`;
+  }
+
+  function setPrefs(p: RoutePrefs): void {
+    prefs = p;
+    updateSettings({ prefs: { ...getSettings().prefs, [activity]: prefs } });
+    renderPrefs();
   }
 
   function setDistance(v: number): void {
@@ -157,6 +208,7 @@ export function mountPlanner(ctx: Ctx): () => void {
       activity = el.dataset.v as Activity;
       profile = getSettings().lastProfile[activity];
       distance = getSettings().lastDistance[activity];
+      prefs = { ...getSettings().prefs[activity] };
       updateSettings({ lastActivity: activity });
       renderActivity();
     },
@@ -176,6 +228,12 @@ export function mountPlanner(ctx: Ctx): () => void {
       ctx.view.map.setView([p.lat, p.lon], 15);
       renderStart();
     },
+    pref: (el) => setPrefs({ ...prefs, [el.dataset.k as string]: el.dataset.v }),
+    toggle: (el) => {
+      const k = el.dataset.k as 'green' | 'quiet' | 'avoidSteps';
+      setPrefs({ ...prefs, [k]: !prefs[k] });
+    },
+    'pref-reset': () => setPrefs({ ...DEFAULT_PREFS }),
     generate: () => void generate(),
   });
 
@@ -208,14 +266,11 @@ export function mountPlanner(ctx: Ctx): () => void {
     btn.innerHTML = '<span class="spinner"></span> Calcul des boucles…';
     try {
       const length = distance * 1000;
-      const { routes, nextSeed } = await generateLoops(ctx.provider(), ctx.start, profile, length, {
-        seed: ctx.nextSeed,
-        signal: abort.signal,
-      });
+      const { routes, nextSeed } = await generateForPrefs(ctx, ctx.start, profile, length, prefs, abort.signal);
       ctx.routes = routes;
       ctx.selected = 0;
       ctx.nextSeed = nextSeed;
-      ctx.request = { profile, length };
+      ctx.request = { profile, length, prefs: { ...prefs } };
       ctx.go({ name: 'results' });
     } catch (e) {
       if ((e as Error).name === 'AbortError') return;
