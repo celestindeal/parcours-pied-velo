@@ -1,0 +1,187 @@
+/** Écran 2 : choix parmi les parcours proposés. */
+import type L from 'leaflet';
+import { groupShares, sharesText, surfaceFamily, waytypeFamily } from '../core/extras';
+import { formatDeviation, formatDistance, formatDuration, formatElevation } from '../core/format';
+import { toGpx } from '../core/gpx';
+import { activityOf, profileLabel, type Route } from '../core/route';
+import { estimateDuration } from '../core/time';
+import { CASING, ROUTE_COLORS, routeStyle } from '../map/map';
+import { generateLoops } from '../routing/loops';
+import { userMessage } from '../routing/errors';
+import { newId, saveFavorite } from '../storage/library';
+import { getSettings } from '../storage/settings';
+import type { Ctx } from './app';
+import { speak } from './device';
+import { $, esc, fileSafe, onActions, qs, shareOrDownload, toast } from './dom';
+import { elevationSvg } from './profile';
+
+export function routeName(r: Route): string {
+  const act = activityOf(r.profile) === 'walk' ? 'à pied' : 'à vélo';
+  return `Boucle ${act} de ${formatDistance(r.distance)}`;
+}
+
+export function mountResults(ctx: Ctx): () => void {
+  const units = getSettings().units;
+  const lines: L.Polyline[] = [];
+  let busy = false;
+  const abort = new AbortController();
+
+  $('top').innerHTML = '';
+  $('fab').innerHTML = '';
+  const sheet = $('sheet');
+
+  function cardHtml(r: Route, i: number): string {
+    const color = ROUTE_COLORS[i % ROUTE_COLORS.length];
+    const s = getSettings();
+    const ours = estimateDuration(r.profile, r.distance, r.ascent, s.speeds);
+    const target = r.targetDistance ?? ctx.request?.length ?? 0;
+    const off = target ? Math.abs(r.distance - target) / target : 0;
+    const ways = sharesText(groupShares(r.extras.waytype, waytypeFamily));
+    const surf = sharesText(groupShares(r.extras.surface, surfaceFamily), 2);
+    return `<div class="card ${i === ctx.selected ? 'on' : ''}" style="--c:${color}" data-action="select" data-i="${i}">
+      <div class="card-head"><span class="dot"></span>Parcours ${i + 1}
+        ${off > 0.2 ? '<span class="badge">distance approximative</span>' : ''}</div>
+      <div><span class="big">${formatDistance(r.distance, units)}</span>
+        ${target ? `<span class="muted small"> (${formatDeviation(r.distance, target)} / cible ${formatDistance(target, units)})</span>` : ''}</div>
+      <div class="stats">
+        <div>⏱ <b>${formatDuration(ours)}</b> <span class="muted small">(ORS : ${formatDuration(r.engineDuration)})</span></div>
+        <div>↗ <b>${formatElevation(r.ascent, units)}</b> &nbsp;↘ <b>${formatElevation(r.descent, units)}</b></div>
+        ${ways ? `<div style="grid-column:1/-1">🛤 ${esc(ways)}</div>` : ''}
+        ${surf ? `<div style="grid-column:1/-1" class="muted small">Revêtement : ${esc(surf)}</div>` : ''}
+      </div>
+      ${elevationSvg(r.coords)}
+    </div>`;
+  }
+
+  function render(): void {
+    const profile = ctx.request?.profile ?? ctx.routes[0]?.profile;
+    sheet.innerHTML = `
+      <div class="row" style="margin-bottom:6px">
+        <button class="ghost" data-action="back" aria-label="Modifier la demande">← Modifier</button>
+        <div class="grow muted small" style="text-align:right">${profile ? esc(profileLabel(profile)) : ''} · ${ctx.routes.length} proposition${ctx.routes.length > 1 ? 's' : ''}</div>
+      </div>
+      <div class="cards" id="cards">${ctx.routes.map(cardHtml).join('')}</div>
+      <div class="actions">
+        <button class="primary" data-action="start">▶ Démarrer</button>
+        <button data-action="more" ${ctx.request ? '' : 'disabled'}>🔄 Autres</button>
+        <button data-action="save">⭐ Sauver</button>
+        <button data-action="gpx">⤓ GPX</button>
+      </div>`;
+    drawRoutes();
+    const cards = qs(sheet, '#cards');
+    const card = cards.children[ctx.selected] as HTMLElement | undefined;
+    card?.scrollIntoView({ inline: 'center', block: 'nearest' });
+    // Sélection en faisant défiler les cartes
+    let t: ReturnType<typeof setTimeout>;
+    cards.addEventListener('scroll', () => {
+      clearTimeout(t);
+      t = setTimeout(() => {
+        const mid = cards.scrollLeft + cards.clientWidth / 2;
+        let best = 0;
+        let bestD = Infinity;
+        Array.from(cards.children).forEach((c, i) => {
+          const el = c as HTMLElement;
+          const d = Math.abs(el.offsetLeft + el.offsetWidth / 2 - mid);
+          if (d < bestD) {
+            bestD = d;
+            best = i;
+          }
+        });
+        if (best !== ctx.selected) select(best, false);
+      }, 120);
+    });
+  }
+
+  function drawRoutes(): void {
+    ctx.view.clearOverlay();
+    lines.length = 0;
+    const order = ctx.routes.map((_, i) => i).filter((i) => i !== ctx.selected);
+    order.push(ctx.selected); // le parcours sélectionné au-dessus
+    for (const i of order) {
+      const r = ctx.routes[i];
+      const color = ROUTE_COLORS[i % ROUTE_COLORS.length];
+      if (i === ctx.selected) ctx.view.polyline(r.coords, CASING);
+      const line = ctx.view.polyline(r.coords, routeStyle(color, i === ctx.selected));
+      line.on('click', () => select(i, true));
+      lines[i] = line;
+    }
+    if (ctx.start) ctx.view.showStart(ctx.start);
+  }
+
+  function select(i: number, scroll: boolean): void {
+    ctx.selected = i;
+    sheet.querySelectorAll('.card').forEach((c, j) => c.classList.toggle('on', j === i));
+    drawRoutes();
+    if (scroll) (qs(sheet, '#cards').children[i] as HTMLElement)?.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'smooth' });
+  }
+
+  function fitAll(): void {
+    const pts = ctx.routes.flatMap((r) => r.coords.filter((_, k) => k % 5 === 0));
+    ctx.view.fit(pts, sheet.offsetHeight);
+  }
+
+  onActions(sheet, {
+    select: (el) => select(Number(el.dataset.i), false),
+    back: () => ctx.go({ name: 'plan' }),
+    start: () => {
+      const route = ctx.routes[ctx.selected];
+      if (!route) return;
+      // iOS : la première lecture vocale doit suivre un geste de l'utilisateur
+      if (getSettings().voice) speak('Navigation démarrée');
+      ctx.go({ name: 'nav', route });
+    },
+    more: () => void more(),
+    save: async () => {
+      const r = ctx.routes[ctx.selected];
+      if (!r) return;
+      const start = ctx.start ?? r.coords[0];
+      await saveFavorite({ id: newId(), name: routeName(r), createdAt: Date.now(), route: r, start: { lat: start.lat, lon: start.lon } });
+      toast('⭐ Parcours ajouté aux favoris.');
+    },
+    gpx: () => {
+      const r = ctx.routes[ctx.selected];
+      if (!r) return;
+      const name = routeName(r);
+      void shareOrDownload(`${fileSafe(name)}.gpx`, toGpx(name, r.coords), 'application/gpx+xml');
+    },
+  });
+
+  async function more(): Promise<void> {
+    if (busy || !ctx.request || !ctx.start) return;
+    busy = true;
+    const btn = qs<HTMLButtonElement>(sheet, '[data-action="more"]');
+    btn.disabled = true;
+    btn.innerHTML = '<span class="spinner"></span>';
+    try {
+      const { routes, nextSeed } = await generateLoops(ctx.provider(), ctx.start, ctx.request.profile, ctx.request.length, {
+        seed: ctx.nextSeed,
+        signal: abort.signal,
+      });
+      ctx.routes = routes;
+      ctx.nextSeed = nextSeed;
+      ctx.selected = 0;
+      render();
+      fitAll();
+    } catch (e) {
+      if ((e as Error).name !== 'AbortError') toast(userMessage(e), 'error');
+    } finally {
+      busy = false;
+      if (document.body.contains(btn)) {
+        btn.disabled = false;
+        btn.textContent = '🔄 Autres';
+      }
+    }
+  }
+
+  if (!ctx.routes.length) {
+    queueMicrotask(() => ctx.go({ name: 'plan' }));
+    return () => undefined;
+  }
+  render();
+  requestAnimationFrame(fitAll);
+
+  return () => {
+    abort.abort();
+    ctx.view.showStart(null);
+  };
+}
