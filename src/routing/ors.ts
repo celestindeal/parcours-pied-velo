@@ -7,6 +7,7 @@
  * - la longueur maximale d'une boucle (round trip) est de 100 km sur l'API publique.
  */
 import type { LatLon, LatLonEle } from '../core/geo';
+import { roadExposure } from '../core/quality';
 import { elevationGain, prepareRoute, type ExtraSummary, type Profile, type Route, type Step } from '../core/route';
 import { RoutingError } from './errors';
 import type { LoopRequest, RoutingProvider } from './types';
@@ -242,6 +243,7 @@ export function parseOrsGeojson(json: unknown, profile: Profile): Route {
     }
   }
   const ex = props.extras ?? {};
+  const waytypes = ex.waytypes ?? ex.waytype;
   const gain = elevationGain(coords);
   const route: Route = {
     coords,
@@ -251,7 +253,7 @@ export function parseOrsGeojson(json: unknown, profile: Profile): Route {
     descent: Math.round(props.descent ?? gain.descent),
     steps,
     extras: {
-      waytype: (ex.waytypes ?? ex.waytype)?.summary,
+      waytype: waytypes?.summary,
       surface: ex.surface?.summary,
       steepness: ex.steepness?.summary,
       green: ex.green?.summary,
@@ -259,6 +261,8 @@ export function parseOrsGeojson(json: unknown, profile: Profile): Route {
     },
     profile,
   };
-  route.distance = props.summary?.distance ?? prepareRoute(route).total;
+  const { cum, total } = prepareRoute(route);
+  route.distance = props.summary?.distance ?? total;
+  if (waytypes?.values?.length) route.roads = roadExposure(waytypes.values, steps, cum);
   return route;
 }

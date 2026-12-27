@@ -7,6 +7,7 @@ import { profileLabel, routeName, type Route } from '../core/route';
 import { estimateDuration } from '../core/time';
 import { CASING, ROUTE_COLORS, routeStyle } from '../map/map';
 import { hasRankingPrefs, prefsSummary, scoreRoute } from '../core/prefs';
+import { qualityNotes } from '../core/quality';
 import { orsWeightingsIgnored } from '../routing/ors';
 import { userMessage } from '../routing/errors';
 import { clearResults, saveResults } from '../storage/session';
@@ -41,6 +42,7 @@ export function mountResults(ctx: Ctx): () => void {
     const match = score
       ? `<div class="match" title="Correspondance avec tes préférences"><b>Filtres : ${Math.round(score.total * 100)} %</b> <span class="small">${esc(score.parts.map((p) => p.text).join(' · '))}</span></div>`
       : '';
+    const notes = qualityNotes(r);
     return `<div class="card ${i === ctx.selected ? 'on' : ''}" style="--c:${color}" data-action="select" data-i="${i}">
       <div class="card-head"><span class="dot"></span>Parcours ${i + 1}
         ${off > 0.2 ? '<span class="badge">distance approximative</span>' : ''}</div>
@@ -53,6 +55,7 @@ export function mountResults(ctx: Ctx): () => void {
         ${surf ? `<div style="grid-column:1/-1" class="muted small">Revêtement : ${esc(surf)}</div>` : ''}
       </div>
       ${match}
+      ${notes.length ? `<div class="small notes">${notes.join(' · ')}</div>` : ''}
       ${elevationSvg(r.coords)}
     </div>`;
   }

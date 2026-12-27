@@ -50,6 +50,8 @@ export interface Route {
     /** Bruit 0–10 (marche uniquement). */
     noise?: ExtraSummary[];
   };
+  /** Distances sur les grosses et petites routes (m), si connues. */
+  roads?: { big: number; small: number };
   profile: Profile;
   /** Distance demandée (m), si boucle. */
   targetDistance?: number;

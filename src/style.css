@@ -734,6 +734,10 @@ details.subtype summary {
   font-size: 0.9rem;
   color: var(--accent);
 }
+.notes {
+  margin-top: 4px;
+  color: var(--warn);
+}
 .match .small {
   color: var(--muted);
 }

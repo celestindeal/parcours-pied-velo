@@ -58,6 +58,9 @@ export interface GenerateOptions {
   candidates?: number;
   /** Options de préférence transmises au moteur. */
   options?: ServerOptions;
+  /** Une boucle satisfaisante. S'il y en a moins de `count`, on en calcule `more` de plus. */
+  isGood?: (r: Route) => boolean;
+  more?: number;
   /** Tri des candidats, du meilleur au moins bon. */
   rank?: (routes: Route[]) => Route[];
   /** Premier seed ; les suivants sont dérivés. */
@@ -75,7 +78,8 @@ export function pointsFor(i: number): number {
 
 /**
  * Lance `candidates` requêtes en parallèle (seeds différents), écarte les
- * boucles trop similaires (> 80 % de points communs), relance au plus
+ * boucles trop similaires (> 80 % de points communs), en calcule `more` de plus
+ * si trop peu sont satisfaisantes (`isGood`), relance au plus
  * `extraAttempts` fois pour en avoir au moins `count`, puis trie avec `rank`
  * et garde les `count` meilleures.
  */
@@ -120,6 +124,17 @@ export async function generateLoops(
 
   // Erreurs bloquantes : inutile de réessayer.
   if (routes.length === 0 && fatal(lastError)) throw lastError;
+
+  // Trop de défauts (aller-retour, grosses routes) : on tente d'autres boucles,
+  // sauf si le serveur vient de refuser des requêtes.
+  const { isGood, more = 0 } = opts;
+  if (isGood && more > 0 && !fatal(lastError) && !opts.signal?.aborted && routes.filter(isGood).length < count) {
+    const from = attempt;
+    const base = seed;
+    attempt += more;
+    seed += more;
+    collect(await Promise.allSettled(Array.from({ length: more }, (_, k) => cachedLoop(provider, mk(from + k, base + k), opts.signal))));
+  }
 
   let tries = 0;
   while (routes.length < count && tries < extra) {

@@ -9,7 +9,11 @@
  * 2. côté app : on demande plus de boucles que nécessaire, on note chacune
  *    d'après ses informations annexes (types de voie, revêtement, verdure,
  *    bruit, dénivelé) et on garde les meilleures.
+ *
+ * S'y ajoutent, toujours, les défauts à éviter (voir quality.ts) : allers-retours
+ * et, à pied, grosses routes.
  */
+import { qualityPenalty } from './quality';
 import type { Activity, ExtraSummary, Profile, Route } from './route';
 import { activityOf } from './route';
 
@@ -78,7 +82,8 @@ export function serverOptions(profile: Profile, p: RoutePrefs): ServerOptions {
     if (p.green) w.green = 1;
     else if (p.ways === 'paths' || p.surface === 'natural') w.green = 0.5;
     if (p.quiet) w.quiet = 1;
-    else if (p.ways === 'paths') w.quiet = 0.5;
+    // toujours un peu de « calme » : c'est ce qui éloigne le calcul des grosses routes
+    else if (p.ways !== 'roads') w.quiet = 0.5;
   } else {
     // 0 = débutant (évite les pentes) … 3 = pro (les recherche)
     if (p.climb === 'flat') w.steepness_difficulty = 0;
@@ -128,6 +133,8 @@ export interface ScorePart {
 export interface PrefScore {
   /** Note globale 0–1 (correspondance moyenne, moins une pénalité si la distance s'écarte trop). */
   total: number;
+  /** Note servant au tri : `total` moins les défauts de la boucle (peut être négative). */
+  rank: number;
   parts: ScorePart[];
 }
 
@@ -182,13 +189,13 @@ export function scoreRoute(r: Route, p: RoutePrefs, target?: number): PrefScore 
   const base = parts.length ? parts.reduce((s, x) => s + x.value, 0) / parts.length : 1;
   const dev = target ? Math.abs(r.distance - target) / target : 0;
   const penalty = Math.min(0.5, Math.max(0, dev - 0.1) * 1.5);
-  return { total: Math.max(0, base - penalty), parts };
+  return { total: Math.max(0, base - penalty), rank: base - penalty - qualityPenalty(r, p.ways === 'roads'), parts };
 }
 
 /** Trie les boucles de la mieux à la moins bien notée (tri stable). */
 export function rankRoutes(routes: Route[], p: RoutePrefs, target?: number): Route[] {
   return routes
-    .map((r, i) => ({ r, i, s: scoreRoute(r, p, target).total }))
+    .map((r, i) => ({ r, i, s: scoreRoute(r, p, target).rank }))
     .sort((a, b) => b.s - a.s || a.i - b.i)
     .map((x) => x.r);
 }

@@ -38,7 +38,10 @@ const prefs = (p: Partial<RoutePrefs>): RoutePrefs => ({ ...DEFAULT_PREFS, ...p 
 
 describe('préférences : options serveur', () => {
   it('marche : verdure et calme', () => {
-    expect(serverOptions('foot-walking', DEFAULT_PREFS)).toEqual({});
+    // sans préférence : un peu de calme, pour s'éloigner des grosses routes
+    expect(serverOptions('foot-walking', DEFAULT_PREFS)).toEqual({ weightings: { quiet: 0.5 } });
+    expect(serverOptions('foot-walking', prefs({ ways: 'roads' }))).toEqual({});
+    expect(serverOptions('cycling-road', DEFAULT_PREFS)).toEqual({});
     expect(serverOptions('foot-hiking', prefs({ green: true, quiet: true }))).toEqual({ weightings: { green: 1, quiet: 1 } });
     // « chemins » oriente aussi vers la verdure et le calme, sans forcer
     expect(serverOptions('foot-walking', prefs({ ways: 'paths' }))).toEqual({ weightings: { green: 0.5, quiet: 0.5 } });

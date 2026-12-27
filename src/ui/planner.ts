@@ -17,7 +17,7 @@ import { getSettings, updateSettings } from '../storage/settings';
 import type { Ctx } from './app';
 import { getPosition, locationPermission, LocationError } from './device';
 import { $, dialog, esc, onActions, qs, toast } from './dom';
-import { CANDIDATES_WITH_PREFS, generateForPrefs } from './generate';
+import { generateForPrefs } from './generate';
 
 const RANGES: Record<Activity, { min: number; max: number; step: number }> = {
   walk: { min: 1, max: 30, step: 0.5 },
@@ -112,7 +112,7 @@ export function mountPlanner(ctx: Ctx): () => void {
     }
     if (activity === 'bike' && prefs.green) hints.push('À vélo, la nature est estimée d’après les chemins et le sol (pas de donnée « verdure »).');
     if (hasRankingPrefs(prefs)) {
-      hints.push(`L’app calcule ${CANDIDATES_WITH_PREFS} boucles et garde les 3 qui correspondent le mieux (le calcul est un peu plus long).`);
+      hints.push('L’app calcule plusieurs boucles et garde les 3 qui correspondent le mieux.');
     }
     qs(sheet, '#prefs').innerHTML = `
       ${chipGroup('Voies', 'ways', WAY_LABELS)}

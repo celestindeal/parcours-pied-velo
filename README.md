@@ -11,6 +11,7 @@ Sur iPhone : ouvre l'adresse dans **Safari**, puis *Partager › Sur l'écran d'
 - **Départ** : ma position (un clic), recherche d'adresse avec autocomplétion, ou appui long sur la carte.
 - **Activité** : marche (balade, randonnée) ou vélo (ville, route, VTT, VAE) et distance cible.
 - **Préférences de parcours** (écran Plan, « Préférences ») : voies (chemins, rues, routes), sol (terre ou goudron), dénivelé (plat ou vallonné), nature / forêt, calme, sans escaliers. Voir plus bas comment elles sont appliquées.
+- **Allers-retours et grosses routes évités** : l'app écarte autant que possible les boucles qui repassent par le même chemin et, à pied, celles qui longent les nationales et départementales. S'il n'y a pas mieux, elle les propose quand même et l'indique sur la carte de la boucle.
 - **3 propositions de boucles** : distance réelle et écart à la cible, durée estimée (et durée ORS pour comparaison), D+/D-, répartition des types de voie et du revêtement, mini profil altimétrique. Badge « distance approximative » au-delà de 20 % d'écart.
 - **Navigation** : suivi de la position (désactivé dès qu'on déplace la carte, bouton « recentrer »), tracé parcouru en gris, prochaine manœuvre, distances, temps restant et heure d'arrivée, vitesses, D+ restant, pause/reprise, précision GPS.
 - **Reprise automatique** : la sortie en cours est sauvegardée en continu (toutes les 5 s et au passage en arrière-plan). Si le téléphone ferme l'app, elle se rouvre sur la même marche. Après plus de 3 h sans nouvelle, l'app demande s'il faut la reprendre ou la terminer. Les propositions affichées sont conservées de la même façon.
@@ -76,17 +77,18 @@ Pour brancher un autre moteur (GraphHopper, BRouter…), il suffit d'implémente
 L'API publique d'OpenRouteService ne permet pas de tout demander directement. L'app combine donc deux leviers :
 
 1. **Côté serveur**, ce qu'ORS accepte :
+   - **Marche, toujours** : un peu de `quiet`, pour s'éloigner des grosses routes (sauf si « Routes » est choisi).
    - **Marche** : `green` (privilégier les zones vertes) et `quiet` (éviter le bruit), utilisés pour « Nature / forêt », « Calme » et, à moitié, pour « Chemins » et « Terre ».
    - **Vélo** : `steepness_difficulty` (0 pour « Plat », 3 pour « Vallonné »).
    - **Les deux** : `avoid_features: ["steps"]` pour « Sans escaliers ».
-2. **Côté app** : dès qu'une préférence est active, l'app calcule **6 boucles au lieu de 3**. Elle note chacune d'après les informations renvoyées par ORS (types de voie, revêtement, verdure, bruit, D+ par km, écart à la distance cible) et garde les 3 meilleures. La note (« Filtres : 78 % ») et le détail s'affichent sur chaque carte.
+2. **Côté app** : l'app calcule **6 boucles**, puis 4 de plus si moins de 3 sont satisfaisantes. Elle note chacune d'après les informations renvoyées par ORS (types de voie, revêtement, verdure, bruit, D+ par km, écart à la distance cible) et garde les 3 meilleures. Elle retire des points (`src/core/quality.ts`) pour la part du parcours faite deux fois sur le même chemin (× 0,5) et, à pied, pour la part sur une grosse route (× 1) ou une petite route (× 0,3). Une grosse route est un grand axe ou une route numérotée (D, N, M). La note (« Filtres : 78 % ») et le détail s'affichent sur chaque carte.
 
 Limites :
 - Choisir le revêtement à la source (le « custom model » d'ORS) n'est pas possible sur l'API publique : ce filtre ne fait que trier les boucles proposées.
 - À vélo, ORS ne fournit pas de donnée « verdure ». La nature est estimée d'après la part de chemins et de sol naturel.
 - Pour la terre à vélo, le type **VTT** donne de bien meilleurs résultats.
 - Si le serveur refuse ces options, l'app réessaie sans elles. Le tri se fait alors seulement dans l'app, et un message le signale.
-- Avec des préférences, une génération consomme 6 requêtes du quota ORS au lieu de 3.
+- Une génération consomme 6 à 10 requêtes du quota ORS.
 
 ## Écarts avec le cahier des charges (doc officielle ORS, décembre 2026)
 
