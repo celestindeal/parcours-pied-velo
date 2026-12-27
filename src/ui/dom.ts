@@ -80,6 +80,33 @@ export async function confirmDialog(title: string, message: string, ok = 'Confir
   return (await dialog(title, message, [{ label: 'Annuler' }, { label: ok, kind: danger ? 'danger' : 'primary' }])) === 1;
 }
 
+/** Demande un texte. Renvoie `null` si l'utilisateur annule. */
+export function promptDialog(title: string, label: string, value: string, ok: string): Promise<string | null> {
+  return new Promise((resolve) => {
+    const m = $('modal');
+    // en haut de l'écran : le clavier du téléphone couvre le bas
+    m.innerHTML = `<div class="backdrop from-top"><form class="dialog" role="dialog" aria-modal="true">
+      <h2>${esc(title)}</h2>
+      <label class="field"><span>${esc(label)}</span><input type="text" maxlength="80" value="${esc(value)}" autocomplete="off" enterkeyhint="done"></label>
+      <div class="row"><button type="button" data-cancel>Annuler</button><button type="submit" class="primary">${esc(ok)}</button></div>
+    </form></div>`;
+    const input = qs<HTMLInputElement>(m, 'input');
+    const close = (v: string | null) => {
+      m.innerHTML = '';
+      resolve(v);
+    };
+    input.addEventListener('focus', () => input.select());
+    qs(m, 'form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      close(input.value.trim());
+    });
+    qs(m, '[data-cancel]').addEventListener('click', () => close(null));
+    qs(m, '.backdrop').addEventListener('click', (e) => {
+      if (e.target === e.currentTarget) close(null);
+    });
+  });
+}
+
 /** Télécharge (ou partage, sur iPhone) un fichier texte. */
 export async function shareOrDownload(filename: string, content: string, mime: string): Promise<void> {
   const blob = new Blob([content], { type: mime });

@@ -1,6 +1,6 @@
 /** Écran 3 : navigation pendant la sortie. */
 import type L from 'leaflet';
-import { simplify, type LatLon } from '../core/geo';
+import type { LatLon } from '../core/geo';
 import { formatDistance, formatDuration, formatElevation, formatShortDistance, formatSpeed, formatTimeOfDay } from '../core/format';
 import { arrowFor, bannerText, nextStep } from '../core/instructions';
 import {
@@ -16,41 +16,55 @@ import {
 } from '../core/navigation';
 import { nearestPointAhead } from '../core/projection';
 import { concatRoutes, prepareRoute, sliceRoute, type PreparedRoute, type Route } from '../core/route';
+import { buildOuting, type ActiveSession } from '../core/session';
 import { baseSpeed, blendedSpeed, remainingTime, rollingMovingSpeed } from '../core/time';
 import { CASING, toLL } from '../map/map';
 import { userMessage } from '../routing/errors';
-import { newId, saveOuting, type Outing } from '../storage/library';
+import { newId, saveOuting } from '../storage/library';
+import { clearSession, saveSession } from '../storage/session';
 import { getSettings, updateSettings } from '../storage/settings';
 import type { Ctx } from './app';
-import { getPosition, keepScreenOn, speak, stopSpeaking, vibrate, wakeLockSupported, watchPosition, type Position } from './device';
+import { getPosition, keepScreenOn, requestPersistentStorage, speak, stopSpeaking, vibrate, wakeLockSupported, watchPosition, type Position } from './device';
 import { $, confirmDialog, dialog, esc, onActions, qs, toast } from './dom';
-import { routeName } from './results';
 
-export function mountNavigation(ctx: Ctx, route: Route): () => void {
+/** Intervalle minimal entre deux sauvegardes de la sortie en cours (ms). */
+const SAVE_EVERY = 5000;
+
+export function mountNavigation(ctx: Ctx, route: Route, resume?: ActiveSession): () => void {
   const settings = getSettings();
   const units = settings.units;
   const profile = route.profile;
   const startPoint: LatLon = ctx.start ?? route.coords[0];
-  const plannedDistance = route.distance;
-  const startedAt = Date.now();
+  const startedAt = resume?.startedAt ?? Date.now();
 
-  let pr: PreparedRoute = prepareRoute(route);
-  let nav: NavState = initialNavState();
-  let doneOffset = 0; // distance faite sur les tracés précédents (après un recalcul)
+  let pr: PreparedRoute = prepareRoute(resume?.current ?? route);
+  let nav: NavState = resume?.nav ?? initialNavState();
+  let doneOffset = resume?.doneOffset ?? 0; // distance faite sur les tracés précédents (après un recalcul)
   let follow = true;
   let voice = settings.voice;
   let lastPos: Position | null = null;
   let gpsNote = 'Recherche du signal GPS…';
   let rerouting = false;
   let ended = false;
+  let savedAt = 0;
+  let saveFailed = false;
 
   // ---------------------------------------------------------------- Carte
-  const casing = ctx.view.polyline(route.coords, CASING);
+  const casing = ctx.view.polyline(pr.route.coords, CASING);
   const passed = ctx.view.polyline([], { color: '#6b7280', weight: 6, opacity: 0.8, interactive: false });
-  const remaining = ctx.view.polyline(route.coords, { color: '#2563eb', weight: 7, opacity: 0.95, interactive: false });
+  const remaining = ctx.view.polyline(pr.route.coords, { color: '#2563eb', weight: 7, opacity: 0.95, interactive: false });
   const trackLine = ctx.view.polyline([], { color: '#0ea5e9', weight: 3, opacity: 0.9, dashArray: '2 6', interactive: false });
   ctx.view.showStart(startPoint);
-  ctx.view.fit(route.coords, 220, 120);
+  ctx.view.fit(pr.route.coords, 220, 120);
+  if (resume) {
+    updateSplit();
+    drawTrack();
+    ctx.view.setBearing(resume.bearing);
+  }
+
+  function drawTrack(): void {
+    trackLine.setLatLngs(nav.track.map((t) => [t.lat, t.lon] as L.LatLngTuple));
+  }
 
   function redrawRoute(): void {
     casing.setLatLngs(pr.route.coords.map(toLL));
@@ -72,12 +86,11 @@ export function mountNavigation(ctx: Ctx, route: Route): () => void {
 
   /** Centre la carte sur la position, au milieu de la zone visible (entre le bandeau et le panneau). */
   function followTo(p: LatLon): void {
+    if (ctx.view.gesturing) return; // ne pas contrarier un zoom ou une rotation en cours
     const map = ctx.view.map;
-    const z = Math.max(map.getZoom(), 16);
     const h = map.getSize().y;
     const visibleCenter = (top.offsetHeight + (h - sheet.offsetHeight)) / 2;
-    const pt = map.project([p.lat, p.lon], z).add([0, h / 2 - visibleCenter]);
-    map.setView(map.unproject(pt, z), z, { animate: true });
+    ctx.view.centerOn(p, Math.max(map.getZoom(), 16), h / 2 - visibleCenter);
   }
 
   const onDrag = () => {
@@ -87,6 +100,24 @@ export function mountNavigation(ctx: Ctx, route: Route): () => void {
     }
   };
   ctx.view.map.on('dragstart', onDrag);
+
+  // ---------------------------------------------------------------- Sauvegarde
+  function session(): ActiveSession {
+    return { route, current: pr.route, start: startPoint, startedAt, updatedAt: Date.now(), doneOffset, nav, bearing: ctx.view.getBearing() };
+  }
+
+  /**
+   * Le téléphone peut fermer l'app dès qu'elle passe en arrière-plan : la sortie
+   * est donc gardée au fil de l'eau, pour être reprise au retour (voir main.ts).
+   */
+  function persist(force = false): void {
+    if (ended || (!force && Date.now() - savedAt < SAVE_EVERY)) return;
+    savedAt = Date.now();
+    saveSession(session()).catch(() => {
+      if (!saveFailed) toast('Stockage indisponible : la sortie serait perdue si l’app se ferme.', 'error');
+      saveFailed = true;
+    });
+  }
 
   // ---------------------------------------------------------------- Interface
   const top = $('top');
@@ -213,7 +244,8 @@ export function mountNavigation(ctx: Ctx, route: Route): () => void {
       nav = r.state;
       ctx.view.showUser(p);
       updateSplit();
-      trackLine.setLatLngs(nav.track.map((t) => [t.lat, t.lon] as L.LatLngTuple));
+      drawTrack();
+      persist();
       if (follow) followTo(p);
       handleEvents(r.events);
     }
@@ -228,11 +260,26 @@ export function mountNavigation(ctx: Ctx, route: Route): () => void {
 
   // iOS suspend le GPS en arrière-plan : au retour, on relit tout de suite la position.
   const onVisible = () => {
-    if (document.visibilityState === 'visible' && !ended) {
-      getPosition(10000).then(onPosition, () => undefined);
-    }
+    if (ended) return;
+    if (document.visibilityState === 'visible') getPosition(10000).then(onPosition, () => undefined);
+    else persist(true);
   };
+  const onPageHide = () => persist(true);
   document.addEventListener('visibilitychange', onVisible);
+  window.addEventListener('pagehide', onPageHide);
+  persist(true);
+  requestPersistentStorage();
+
+  // iOS n'autorise la voix (et parfois l'écran allumé) qu'après un geste : après une
+  // reprise automatique, on les réactive au premier contact.
+  const onFirstTouch = () => {
+    if (voice) speak('Navigation reprise');
+    void keepScreenOn(true);
+  };
+  if (resume) {
+    document.addEventListener('click', onFirstTouch, { capture: true, once: true });
+    toast('Sortie reprise là où tu en étais.');
+  }
 
   void keepScreenOn(true);
   const tick = setInterval(render, 1000);
@@ -264,6 +311,7 @@ export function mountNavigation(ctx: Ctx, route: Route): () => void {
       nav = resetForNewRoute(nav);
       pr = prepareRoute(next);
       redrawRoute();
+      persist(true);
       if (voice) speak(kind === 'rejoin' ? 'Itinéraire recalculé pour rejoindre le parcours.' : 'Itinéraire recalculé vers le point de départ.');
       render();
     } catch (e) {
@@ -278,28 +326,12 @@ export function mountNavigation(ctx: Ctx, route: Route): () => void {
   async function finish(): Promise<void> {
     if (!(await confirmDialog('Terminer la sortie ?', 'La sortie sera enregistrée dans ton historique.', 'Terminer'))) return;
     ended = true;
-    const endedAt = Date.now();
-    const hasEle = nav.track.some((t) => t.ele !== undefined);
-    const climbed = hasEle ? nav.climbed : Math.max(0, pr.ascentFrom[0] - remainingAscent(pr, nav.along));
-    const outing: Outing = {
-      id: newId(),
-      name: routeName({ ...route, distance: nav.trackDistance }),
-      startedAt,
-      endedAt,
-      profile,
-      distance: nav.trackDistance,
-      movingTime: nav.movingTime,
-      totalTime: Math.max((endedAt - startedAt) / 1000, nav.track.length > 1 ? (nav.track[nav.track.length - 1].t - nav.track[0].t) / 1000 : 0),
-      ascent: Math.round(climbed),
-      track: simplify(nav.track, 3),
-      plannedDistance,
-    };
-    if (outing.track.length >= 2) {
-      try {
-        await saveOuting(outing);
-      } catch {
-        toast('Impossible d’enregistrer la sortie (stockage plein ?).', 'error');
-      }
+    const outing = buildOuting(session(), newId(), Date.now());
+    try {
+      if (outing.track.length >= 2) await saveOuting(outing);
+      await clearSession();
+    } catch {
+      toast('Impossible d’enregistrer la sortie (stockage plein ?).', 'error');
     }
     ctx.go({ name: 'summary', outing, justFinished: true });
   }
@@ -312,6 +344,7 @@ export function mountNavigation(ctx: Ctx, route: Route): () => void {
     pause: () => {
       nav = { ...nav, manualPause: !nav.manualPause, autoPaused: false, slowSince: null };
       if (voice) speak(nav.manualPause ? 'Pause' : 'Reprise');
+      persist(true);
       render();
     },
     stop: () => void finish(),
@@ -346,6 +379,8 @@ export function mountNavigation(ctx: Ctx, route: Route): () => void {
     clearInterval(tick);
     ro.disconnect();
     document.removeEventListener('visibilitychange', onVisible);
+    window.removeEventListener('pagehide', onPageHide);
+    document.removeEventListener('click', onFirstTouch, { capture: true });
     ctx.view.map.off('dragstart', onDrag);
     void keepScreenOn(false);
     stopSpeaking();

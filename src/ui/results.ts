@@ -3,24 +3,20 @@ import type L from 'leaflet';
 import { groupShares, sharesText, surfaceFamily, waytypeFamily } from '../core/extras';
 import { formatDeviation, formatDistance, formatDuration, formatElevation } from '../core/format';
 import { toGpx } from '../core/gpx';
-import { activityOf, profileLabel, type Route } from '../core/route';
+import { profileLabel, routeName, type Route } from '../core/route';
 import { estimateDuration } from '../core/time';
 import { CASING, ROUTE_COLORS, routeStyle } from '../map/map';
 import { hasRankingPrefs, prefsSummary, scoreRoute } from '../core/prefs';
 import { orsWeightingsIgnored } from '../routing/ors';
 import { userMessage } from '../routing/errors';
-import { newId, saveFavorite } from '../storage/library';
+import { clearResults, saveResults } from '../storage/session';
 import { getSettings } from '../storage/settings';
 import type { Ctx } from './app';
 import { speak } from './device';
 import { $, esc, fileSafe, onActions, qs, shareOrDownload, toast } from './dom';
 import { generateForPrefs } from './generate';
 import { elevationSvg } from './profile';
-
-export function routeName(r: Route): string {
-  const act = activityOf(r.profile) === 'walk' ? 'à pied' : 'à vélo';
-  return `Boucle ${act} de ${formatDistance(r.distance)}`;
-}
+import { saveRoute } from './saveRoute';
 
 export function mountResults(ctx: Ctx): () => void {
   const units = getSettings().units;
@@ -61,7 +57,15 @@ export function mountResults(ctx: Ctx): () => void {
     </div>`;
   }
 
+  /** Garde les propositions : le téléphone peut fermer l'app dès qu'on en change. */
+  function remember(): void {
+    if (abort.signal.aborted) return;
+    const { routes, selected, start, request, nextSeed } = ctx;
+    saveResults({ routes, selected, start, request, nextSeed }).catch(() => undefined);
+  }
+
   function render(): void {
+    remember();
     const profile = ctx.request?.profile ?? ctx.routes[0]?.profile;
     const prefs = ctx.request?.prefs;
     const prefLine = prefs && prefsSummary(prefs) !== 'aucune' ? ` · ${esc(prefsSummary(prefs))}` : '';
@@ -124,7 +128,9 @@ export function mountResults(ctx: Ctx): () => void {
   }
 
   function select(i: number, scroll: boolean): void {
+    if (abort.signal.aborted) return; // défilement encore en cours au changement d'écran
     ctx.selected = i;
+    remember();
     sheet.querySelectorAll('.card').forEach((c, j) => c.classList.toggle('on', j === i));
     drawRoutes();
     if (scroll) (qs(sheet, '#cards').children[i] as HTMLElement)?.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'smooth' });
@@ -146,12 +152,9 @@ export function mountResults(ctx: Ctx): () => void {
       ctx.go({ name: 'nav', route });
     },
     more: () => void more(),
-    save: async () => {
+    save: () => {
       const r = ctx.routes[ctx.selected];
-      if (!r) return;
-      const start = ctx.start ?? r.coords[0];
-      await saveFavorite({ id: newId(), name: routeName(r), createdAt: Date.now(), route: r, start: { lat: start.lat, lon: start.lon } });
-      toast('⭐ Parcours ajouté aux favoris.');
+      if (r) void saveRoute(r, ctx.start ?? r.coords[0]);
     },
     gpx: () => {
       const r = ctx.routes[ctx.selected];
@@ -195,6 +198,7 @@ export function mountResults(ctx: Ctx): () => void {
 
   return () => {
     abort.abort();
+    clearResults().catch(() => undefined);
     ctx.view.showStart(null);
   };
 }

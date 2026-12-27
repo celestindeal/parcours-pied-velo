@@ -1,7 +1,7 @@
 /** Favoris (parcours sauvegardés) et historique des sorties. */
 import type { LatLon } from '../core/geo';
-import type { TrackPoint } from '../core/navigation';
-import type { Profile, Route } from '../core/route';
+import type { Route } from '../core/route';
+import type { Outing } from '../core/session';
 import { idbAll, idbClear, idbDelete, idbSet } from './idb';
 
 export interface Favorite {
@@ -12,22 +12,7 @@ export interface Favorite {
   start: LatLon;
 }
 
-export interface Outing {
-  id: string;
-  name: string;
-  startedAt: number;
-  endedAt: number;
-  profile: Profile;
-  /** Distance réellement parcourue (m). */
-  distance: number;
-  /** Durée en mouvement, hors pauses (s). */
-  movingTime: number;
-  /** Durée totale, pauses comprises (s). */
-  totalTime: number;
-  ascent: number;
-  track: TrackPoint[];
-  plannedDistance?: number;
-}
+export type { Outing };
 
 export const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 
@@ -44,7 +29,7 @@ export const saveOuting = (o: Outing) => idbSet('history', o.id, o);
 export const deleteOuting = (id: string) => idbDelete('history', id);
 
 export async function clearAllData(): Promise<void> {
-  await Promise.all([idbClear('favorites'), idbClear('history'), idbClear('routeCache')]);
+  await Promise.all([idbClear('favorites'), idbClear('history'), idbClear('routeCache'), idbClear('session')]);
   try {
     localStorage.clear();
   } catch {

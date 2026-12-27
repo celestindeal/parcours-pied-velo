@@ -2,6 +2,7 @@
 import type { LatLon } from '../core/geo';
 import type { RoutePrefs } from '../core/prefs';
 import type { Profile, Route } from '../core/route';
+import type { ActiveSession } from '../core/session';
 import { MapView } from '../map/map';
 import { OrsProvider } from '../routing/ors';
 import type { RoutingProvider } from '../routing/types';
@@ -18,7 +19,7 @@ export interface Start extends LatLon {
 export type Screen =
   | { name: 'plan' }
   | { name: 'results' }
-  | { name: 'nav'; route: Route }
+  | { name: 'nav'; route: Route; resume?: ActiveSession }
   | { name: 'summary'; outing: Outing; justFinished: boolean }
   | { name: 'library'; tab?: 'favorites' | 'history' | 'settings'; firstRun?: boolean };
 
@@ -39,6 +40,7 @@ type Mount = (ctx: Ctx, screen: Screen) => (() => void) | void;
 export function createApp(screens: Record<Screen['name'], Mount>): Ctx {
   const settings = getSettings();
   const view = new MapView($('map'), settings.baseLayer, (b) => updateSettings({ baseLayer: b }));
+  view.attachCompass($('compass'));
   trackSheetHeight();
   let unmount: (() => void) | void = undefined;
 
@@ -60,6 +62,7 @@ export function createApp(screens: Record<Screen['name'], Mount>): Ctx {
       for (const id of ['top', 'fab', 'sheet', 'page']) $(id).innerHTML = '';
       $('sheet').className = '';
       view.clearOverlay();
+      view.setBearing(0);
       unmount = screens[screen.name](ctx, screen);
       // le panneau du bas change de taille : Leaflet doit le savoir
       requestAnimationFrame(() => view.map.invalidateSize());

@@ -1,5 +1,7 @@
 /** Initialisation Leaflet, fonds de carte et styles des tracés. */
 import L from 'leaflet';
+import 'leaflet-rotate'; // après Leaflet, qu'il complète
+import { twistFilter, unrotate } from '../core/bearing';
 import type { LatLon, LatLonEle } from '../core/geo';
 import type { BaseLayer } from '../storage/settings';
 
@@ -50,6 +52,8 @@ export class MapView {
   private startMarker: L.Marker | null = null;
   /** Calque des éléments propres à l'écran courant (tracés…). */
   readonly overlay: L.LayerGroup;
+  /** Deux doigts sont posés sur la carte (zoom ou rotation en cours). */
+  gesturing = false;
 
   constructor(el: HTMLElement, base: BaseLayer, onBaseChange: (b: BaseLayer) => void) {
     this.map = L.map(el, {
@@ -58,7 +62,12 @@ export class MapView {
       center: [46.6, 2.4], // France entière en attendant la position
       zoom: 6,
       tapHold: true,
+      rotate: true,
+      touchRotate: true,
+      rotateControl: false, // remplacé par notre boussole
+      pitchDrag: false,
     } as L.MapOptions);
+    this.setupTwist(el);
     this.map.attributionControl.setPrefix('<a href="https://leafletjs.com">Leaflet</a>');
     this.layers = {
       osm: BASE_LAYERS.osm.make(),
@@ -74,6 +83,54 @@ export class MapView {
       if (key) onBaseChange(key);
     });
     this.overlay = L.layerGroup().addTo(this.map);
+  }
+
+  /** Rotation à deux doigts : filtre les gestes qui ne sont que des zooms. */
+  private setupTwist(el: HTMLElement): void {
+    const map = this.map;
+    const apply = map.setBearing.bind(map);
+    let filter: ((wanted: number) => number | null) | null = null;
+    map.setBearing = (degrees, options) => {
+      const bearing = filter ? filter(degrees) : degrees;
+      if (bearing !== null) apply(bearing, options);
+    };
+    const onTouch = (e: TouchEvent) => {
+      const two = e.touches.length === 2;
+      if (two && !this.gesturing) filter = twistFilter(map.getBearing());
+      if (!two) filter = null;
+      this.gesturing = two;
+    };
+    // en capture : avant que Leaflet ne traite le geste
+    el.addEventListener('touchstart', onTouch, { capture: true, passive: true });
+    document.addEventListener('touchend', onTouch, { capture: true, passive: true });
+    document.addEventListener('touchcancel', onTouch, { capture: true, passive: true });
+  }
+
+  /** Boussole : montre le nord et y ramène la carte. Cachée quand le nord est en haut. */
+  attachCompass(button: HTMLElement): void {
+    const update = () => {
+      const b = this.map.getBearing();
+      button.classList.toggle('hidden', b === 0);
+      button.style.setProperty('--bearing', `${b}deg`);
+    };
+    this.map.on('rotate', update);
+    button.addEventListener('click', () => this.map.resetNorth());
+    update();
+  }
+
+  getBearing(): number {
+    return this.map.getBearing();
+  }
+
+  setBearing(degrees: number): void {
+    this.map.setBearing(degrees);
+  }
+
+  /** Place `p` à `dy` pixels au-dessus du centre de l'écran, quelle que soit l'orientation. */
+  centerOn(p: LatLon, zoom: number, dy: number): void {
+    const [ox, oy] = unrotate(0, dy, this.map.getBearing());
+    const pt = this.map.project(toLL(p), zoom).add([ox, oy]);
+    this.map.setView(this.map.unproject(pt, zoom), zoom, { animate: true });
   }
 
   setBase(base: BaseLayer): void {

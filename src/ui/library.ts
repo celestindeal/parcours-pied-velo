@@ -2,6 +2,7 @@
 import { formatDate, formatDistance, formatDuration, formatElevation, formatSpeed, type Units } from '../core/format';
 import { toGpx } from '../core/gpx';
 import { profileLabel } from '../core/route';
+import { routeOfOuting } from '../core/session';
 import { estimateDuration, type Speeds } from '../core/time';
 import { BASE_LAYERS } from '../map/map';
 import { ORS_DEFAULT_BASE, OrsProvider } from '../routing/ors';
@@ -11,6 +12,7 @@ import { getSettings, resetSettings, updateSettings, type BaseLayer } from '../s
 import type { Ctx } from './app';
 import { speak } from './device';
 import { $, confirmDialog, esc, fileSafe, onActions, qs, shareOrDownload, toast } from './dom';
+import { saveRoute } from './saveRoute';
 
 type Tab = 'favorites' | 'history' | 'settings';
 
@@ -41,7 +43,7 @@ export function mountLibrary(ctx: Ctx, initialTab: Tab = 'favorites', firstRun =
   }
 
   function favoritesHtml(): string {
-    if (!favorites.length) return '<div class="empty">Aucun favori pour l’instant.<br>Sauvegarde un parcours avec ⭐ depuis l’écran des propositions.</div>';
+    if (!favorites.length) return '<div class="empty">Aucun favori pour l’instant.<br>Enregistre un parcours avec ⭐ à la fin d’une sortie, depuis l’historique ou depuis les propositions.</div>';
     const s = getSettings();
     return `<ul class="list">${favorites
       .map(
@@ -68,7 +70,8 @@ export function mountLibrary(ctx: Ctx, initialTab: Tab = 'favorites', firstRun =
         <div class="title">${esc(formatDate(o.startedAt))}</div>
         <div class="small muted">${esc(profileLabel(o.profile))} · ${formatDistance(o.distance, u)} · ${formatDuration(o.movingTime)} · ${formatSpeed(avg, u)} · ↗ ${formatElevation(o.ascent, u)}</div>
         <div class="row" style="margin-top:8px">
-          <button data-action="out-view" data-id="${o.id}">Voir sur la carte</button>
+          <button data-action="out-view" data-id="${o.id}">Voir</button>
+          <button data-action="out-save" data-id="${o.id}" aria-label="Enregistrer dans les favoris" style="flex:0 0 52px">⭐</button>
           <button data-action="out-gpx" data-id="${o.id}" aria-label="Exporter en GPX">⤓ GPX</button>
           <button data-action="out-del" data-id="${o.id}" class="danger" aria-label="Supprimer">🗑</button>
         </div></li>`;
@@ -226,6 +229,13 @@ export function mountLibrary(ctx: Ctx, initialTab: Tab = 'favorites', firstRun =
     'out-view': (el) => {
       const o = byId(history, el);
       if (o) ctx.go({ name: 'summary', outing: o, justFinished: false });
+    },
+    'out-save': async (el) => {
+      const o = byId(history, el);
+      const route = o && routeOfOuting(o);
+      if (!route) return;
+      await saveRoute(route, o.start ?? route.coords[0]);
+      favorites = await listFavorites();
     },
     'out-gpx': (el) => {
       const o = byId(history, el);

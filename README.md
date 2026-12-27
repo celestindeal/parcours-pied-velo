@@ -13,10 +13,12 @@ Sur iPhone : ouvre l'adresse dans **Safari**, puis *Partager › Sur l'écran d'
 - **Préférences de parcours** (écran Plan, « Préférences ») : voies (chemins, rues, routes), sol (terre ou goudron), dénivelé (plat ou vallonné), nature / forêt, calme, sans escaliers. Voir plus bas comment elles sont appliquées.
 - **3 propositions de boucles** : distance réelle et écart à la cible, durée estimée (et durée ORS pour comparaison), D+/D-, répartition des types de voie et du revêtement, mini profil altimétrique. Badge « distance approximative » au-delà de 20 % d'écart.
 - **Navigation** : suivi de la position (désactivé dès qu'on déplace la carte, bouton « recentrer »), tracé parcouru en gris, prochaine manœuvre, distances, temps restant et heure d'arrivée, vitesses, D+ restant, pause/reprise, précision GPS.
+- **Reprise automatique** : la sortie en cours est sauvegardée en continu (toutes les 5 s et au passage en arrière-plan). Si le téléphone ferme l'app, elle se rouvre sur la même marche. Après plus de 3 h sans nouvelle, l'app demande s'il faut la reprendre ou la terminer. Les propositions affichées sont conservées de la même façon.
+- **Carte orientable** : tourne-la avec deux doigts. La boussole en bas à gauche remet le nord en haut.
 - **Hors parcours** (> 40 m pendant > 10 s) : alerte, « Revenir au parcours » ou « Recalculer la fin de la boucle ».
 - **Guidage vocal** en français (annonces à ~150 m puis ~30 m), écran maintenu allumé (Wake Lock).
-- **Fin de sortie** : résumé, enregistrement dans l'historique, export **GPX**.
-- **Mes parcours** : favoris (relançables sans rappeler l'API), historique, réglages.
+- **Fin de sortie** : résumé, ajout automatique à l'historique, bouton **Enregistrer ce parcours** (il va dans les favoris, avec le nom de ton choix), export **GPX**. C'est la boucle prévue au départ qui est enregistrée, avec ses instructions.
+- **Mes parcours** : favoris (relançables sans rappeler l'API), historique (⭐ enregistre une ancienne sortie dans les favoris), réglages.
 - **Hors ligne** : l'app est mise en cache ; les tuiles de carte vues pendant la sortie aussi.
 - Mode sombre automatique, interface en français.
 
@@ -60,7 +62,7 @@ src/
                estimation du temps, instructions, GPX, similarité, formats
   routing/     interface RoutingProvider + implémentation OpenRouteService, génération des boucles
   geocoding/   recherche d'adresse (ORS/Pelias, repli Nominatim limité à 1 requête/s)
-  storage/     réglages (localStorage), favoris/historique/cache (IndexedDB)
+  storage/     réglages (localStorage), favoris/historique/cache et sortie en cours (IndexedDB)
   ui/          écrans : planification, propositions, navigation, résumé, mes parcours/réglages
   map/         Leaflet, fonds de carte (OSM, CyclOSM, OpenTopoMap), styles des tracés
 sw/sw.js       service worker (liste de préchargement injectée au build)
@@ -96,11 +98,11 @@ Limites :
 
 ## Limites connues sur iPhone
 
-- **Le GPS s'arrête quand l'écran est verrouillé ou que Safari passe en arrière-plan** (limite des web apps sur iOS). L'app garde l'écran allumé pendant la navigation (Wake Lock, iOS 16.4+) et recalcule la position dès le retour au premier plan. Garde l'écran allumé pour un suivi continu.
+- **Le GPS s'arrête quand l'écran est verrouillé ou que Safari passe en arrière-plan** (limite des web apps sur iOS). L'app garde l'écran allumé pendant la navigation (Wake Lock, iOS 16.4+) et recalcule la position dès le retour au premier plan. Garde l'écran allumé pour un suivi continu. La marche n'est pas perdue pour autant, mais la portion faite app fermée est tracée en ligne droite.
 - La première annonce vocale doit suivre un geste : elle est lancée au clic sur « Démarrer ». Vérifie que le mode silencieux n'est pas activé.
 - Pas de vibration sur iOS (`navigator.vibrate` n'existe pas) : l'alerte hors parcours est visuelle et vocale.
 - Le partage du fichier GPX passe par la feuille de partage d'iOS (Fichiers, AirDrop, applis GPS…).
 
 ## Crédits
 
-Itinéraires © openrouteservice.org by HeiGIT · Données © contributeurs OpenStreetMap · Fonds CyclOSM et OpenTopoMap · Carte Leaflet.
+Itinéraires © openrouteservice.org by HeiGIT · Données © contributeurs OpenStreetMap · Fonds CyclOSM et OpenTopoMap · Carte Leaflet, rotation par [leaflet-rotate](https://github.com/Raruto/leaflet-rotate) (licence GPL-3.0).

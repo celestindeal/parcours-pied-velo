@@ -2,10 +2,12 @@
 import { formatDate, formatDistance, formatDuration, formatElevation, formatSpeed } from '../core/format';
 import { toGpx } from '../core/gpx';
 import { profileLabel } from '../core/route';
+import { routeOfOuting } from '../core/session';
 import type { Outing } from '../storage/library';
 import { getSettings } from '../storage/settings';
 import type { Ctx } from './app';
-import { $, esc, fileSafe, onActions, shareOrDownload } from './dom';
+import { $, esc, fileSafe, onActions, qs, shareOrDownload } from './dom';
+import { isSaved, saveRoute } from './saveRoute';
 
 export function mountSummary(ctx: Ctx, outing: Outing, justFinished: boolean): void {
   const units = getSettings().units;
@@ -16,6 +18,7 @@ export function mountSummary(ctx: Ctx, outing: Outing, justFinished: boolean): v
     ctx.view.polyline(outing.track, { color: '#0ea5e9', weight: 5, opacity: 1 });
   }
 
+  const route = routeOfOuting(outing);
   const sheet = $('sheet');
   sheet.innerHTML = `
     <h2>${justFinished ? '🎉 Sortie terminée' : esc(outing.name)}</h2>
@@ -29,12 +32,32 @@ export function mountSummary(ctx: Ctx, outing: Outing, justFinished: boolean): v
       ${outing.plannedDistance ? `<div><div class="k">Prévu</div><div class="v">${formatDistance(outing.plannedDistance, units)}</div></div>` : ''}
     </div>
     ${justFinished ? `<div class="small muted" style="margin-bottom:8px">${outing.track.length >= 2 ? '✓ Enregistrée dans l’historique.' : 'Trace trop courte : rien n’a été enregistré.'}</div>` : ''}
+    ${
+      route
+        ? `<button data-action="save" id="save-route" class="primary" style="width:100%">⭐ Enregistrer ce parcours</button>
+    <div class="small muted" style="margin:6px 0 10px">Tu le retrouveras dans « Mes parcours » pour le refaire quand tu veux.</div>`
+        : ''
+    }
     <div class="row">
       <button data-action="gpx" class="grow" ${outing.track.length < 2 ? 'disabled' : ''}>⤓ Exporter GPX</button>
-      <button data-action="done" class="primary grow">${justFinished ? 'Terminer' : '← Retour'}</button>
+      <button data-action="done" class="grow">${justFinished ? 'Terminer' : '← Retour'}</button>
     </div>`;
 
+  function markSaved(): void {
+    const btn = qs<HTMLButtonElement>(sheet, '#save-route');
+    btn.disabled = true;
+    btn.textContent = '✓ Dans tes favoris';
+  }
+  if (route) {
+    void isSaved(route).then((saved) => {
+      if (saved && document.getElementById('save-route')) markSaved();
+    });
+  }
+
   onActions(sheet, {
+    save: async () => {
+      if (route && (await saveRoute(route, outing.start ?? route.coords[0]))) markSaved();
+    },
     gpx: () =>
       void shareOrDownload(
         `${fileSafe(`${outing.name}-${new Date(outing.startedAt).toISOString().slice(0, 10)}`)}.gpx`,

@@ -225,6 +225,26 @@ label.field > span {
   top: calc(64px + var(--safe-top));
 }
 
+#compass {
+  position: absolute;
+  left: calc(10px + var(--safe-left));
+  bottom: calc(var(--sheet-h, 0px) + 12px);
+  z-index: 999;
+}
+#compass svg {
+  display: block;
+  width: 30px;
+  height: 30px;
+  margin: auto;
+  transform: rotate(var(--bearing, 0deg));
+}
+#compass .n {
+  fill: #dc2626;
+}
+#compass .s {
+  fill: #94a3b8;
+}
+
 /* ---------- Écran plein (bibliothèque, réglages) ---------- */
 #page {
   position: absolute;
@@ -568,6 +588,17 @@ details.subtype summary {
   border-radius: var(--radius) var(--radius) 0 0;
   padding: 18px calc(16px + var(--safe-right)) calc(16px + var(--safe-bottom)) calc(16px + var(--safe-left));
 }
+.backdrop.from-top {
+  align-items: flex-start;
+}
+.from-top .dialog {
+  border-radius: 0 0 var(--radius) var(--radius);
+  padding-top: calc(18px + var(--safe-top));
+}
+.dialog .primary {
+  font-size: 1rem;
+  min-height: 46px;
+}
 .dialog p {
   margin: 4px 0 14px;
   line-height: 1.4;
@@ -579,7 +610,8 @@ details.subtype summary {
   .backdrop {
     align-items: center;
   }
-  .dialog {
+  .dialog,
+  .from-top .dialog {
     border-radius: var(--radius);
   }
   #sheet {

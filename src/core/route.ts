@@ -1,4 +1,5 @@
 /** Modèle d'un parcours, indépendant du moteur de calcul. */
+import { formatDistance } from './format';
 import { cumulativeDistances, haversine, type LatLonEle } from './geo';
 
 export type Activity = 'walk' | 'bike';
@@ -78,6 +79,12 @@ export function profileLabel(profile: Profile): string {
     if (p) return p.label;
   }
   return profile;
+}
+
+/** Nom proposé par défaut : « Boucle à pied de 5,2 km ». */
+export function routeName(r: Pick<Route, 'profile' | 'distance'>): string {
+  const act = activityOf(r.profile) === 'walk' ? 'à pied' : 'à vélo';
+  return `Boucle ${act} de ${formatDistance(r.distance)}`;
 }
 
 /** Données précalculées pour suivre un parcours rapidement. */

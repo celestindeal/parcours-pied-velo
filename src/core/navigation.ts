@@ -57,6 +57,9 @@ export const DEFAULT_NAV_OPTIONS: NavOptions = {
   announceNear: 30,
 };
 
+/** Durée sans position à partir de laquelle on parle de coupure du GPS (s). */
+const GAP_SECONDS = 60;
+
 export interface NavState {
   /** Progression le long du tracé courant (m). */
   along: number;
@@ -161,7 +164,9 @@ export function updateNavigation(
   const computed = dt > 0 ? (d / dt) * 3.6 : 0;
   const gps = fix.speed !== undefined && fix.speed !== null && fix.speed >= 0 ? fix.speed * 3.6 : null;
   s.speedKmh = gps ?? computed;
-  const moving = s.speedKmh >= 1;
+  // Après une coupure (app en arrière-plan), la vitesse instantanée ne dit rien du
+  // trajet fait entre-temps : on regarde aussi la distance entre les deux positions.
+  const moving = s.speedKmh >= 1 || (dt > GAP_SECONDS && computed >= 1);
 
   // Pause automatique (< 1 km/h pendant 30 s)
   if (o.autoPause && !prev.manualPause) {

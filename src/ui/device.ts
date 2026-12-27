@@ -70,6 +70,12 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible' && wanted && !lock) void requestLock();
 });
 
+// ---------------------------------------------------------------- Stockage
+/** Demande au navigateur de ne pas effacer les données de l'app pour gagner de la place. */
+export function requestPersistentStorage(): void {
+  void navigator.storage?.persist?.().catch(() => undefined);
+}
+
 // ---------------------------------------------------------------- Géolocalisation
 export class LocationError extends Error {
   constructor(
